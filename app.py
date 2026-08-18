@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+import ai_insights as ai
 import data_sources as ds
 from steps import STEPS
 
@@ -74,6 +75,23 @@ else:  # Upload file
 
 st.sidebar.caption(f"Active data: **{st.session_state.data_source_label}** "
                     f"({st.session_state.df.shape[0]:,} rows x {st.session_state.df.shape[1]} cols)")
+
+# ---- Sidebar: AI insights ----
+st.sidebar.markdown("---")
+st.sidebar.subheader("AI Insights")
+ollama_ready = ai.is_ollama_available()
+if ollama_ready:
+    st.session_state.ai_enabled = st.sidebar.checkbox(
+        "Enable AI Insights (local, via Ollama)", value=st.session_state.get("ai_enabled", True)
+    )
+    st.sidebar.caption(f"Model: `{ai.DEFAULT_MODEL}` running locally. No API key, no cloud calls.")
+else:
+    st.session_state.ai_enabled = False
+    st.sidebar.checkbox("Enable AI Insights (local, via Ollama)", value=False, disabled=True)
+    st.sidebar.caption(
+        f"Ollama not detected at {ai.OLLAMA_URL}. Install it and run "
+        f"`ollama pull {ai.DEFAULT_MODEL}`, then refresh this page."
+    )
 
 # ---- Sidebar: step navigator ----
 st.sidebar.markdown("---")
