@@ -1,19 +1,31 @@
-"""AI-generated interpretations via a local Ollama model (no API key, no cloud calls)."""
+"""AI-generated interpretations.
+
+Two backends, tried in order:
+1. Ollama running locally (http://localhost:11434) - free, no key, used for local dev.
+2. Google Gemini free tier - used when deployed (e.g. Streamlit Community Cloud) where
+   a local Ollama service isn't available. Requires a free API key in st.secrets or the
+   GEMINI_API_KEY environment variable.
+"""
+
+import os
 
 import requests
 import streamlit as st
 
 OLLAMA_URL = "http://localhost:11434"
-DEFAULT_MODEL = "llama3.2:1b"
-REQUEST_TIMEOUT = 150
-UNAVAILABLE_MESSAGE = (
-    "_AI insight unavailable: could not reach Ollama at {url}. "
-    "Make sure Ollama is running and `{model}` is pulled (`ollama pull {model}`)._"
-)
+OLLAMA_MODEL = "llama3.2:1b"
+OLLAMA_TIMEOUT = 150
+
+GEMINI_MODEL = "gemini-3.6-flash"
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+GEMINI_TIMEOUT = 30
+
+# Kept for backward compatibility with any external caller expecting the old name.
+DEFAULT_MODEL = OLLAMA_MODEL
 
 
 @st.cache_data(ttl=10, show_spinner=False)
-def is_ollama_available(model: str = DEFAULT_MODEL) -> bool:
+def is_ollama_available(model: str = OLLAMA_MODEL) -> bool:
     try:
         r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)
         r.raise_for_status()
@@ -23,24 +35,83 @@ def is_ollama_available(model: str = DEFAULT_MODEL) -> bool:
         return False
 
 
-@st.cache_data(show_spinner="Generating AI insight...")
-def generate_text(prompt: str, model: str = DEFAULT_MODEL, temperature: float = 0.3) -> str:
+def _gemini_api_key() -> str | None:
+    try:
+        key = st.secrets.get("GEMINI_API_KEY")
+        if key:
+            return key
+    except Exception:
+        pass
+    return os.environ.get("GEMINI_API_KEY") or None
+
+
+def is_gemini_configured() -> bool:
+    return bool(_gemini_api_key())
+
+
+def get_active_backend() -> str | None:
+    """Returns 'ollama', 'gemini', or None if neither is available/configured."""
+    if is_ollama_available():
+        return "ollama"
+    if is_gemini_configured():
+        return "gemini"
+    return None
+
+
+def _generate_ollama(prompt: str, temperature: float) -> str:
     try:
         r = requests.post(
             f"{OLLAMA_URL}/api/generate",
             json={
-                "model": model,
+                "model": OLLAMA_MODEL,
                 "prompt": prompt,
                 "stream": False,
                 "options": {"temperature": temperature},
             },
-            timeout=REQUEST_TIMEOUT,
+            timeout=OLLAMA_TIMEOUT,
         )
         r.raise_for_status()
         text = r.json().get("response", "").strip()
         return text or "_AI returned an empty response._"
     except requests.exceptions.RequestException:
-        return UNAVAILABLE_MESSAGE.format(url=OLLAMA_URL, model=model)
+        return (
+            f"_AI insight unavailable: could not reach Ollama at {OLLAMA_URL}. "
+            f"Make sure Ollama is running and `{OLLAMA_MODEL}` is pulled "
+            f"(`ollama pull {OLLAMA_MODEL}`)._"
+        )
+
+
+def _generate_gemini(prompt: str, api_key: str, temperature: float) -> str:
+    try:
+        r = requests.post(
+            GEMINI_URL,
+            params={"key": api_key},
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": temperature, "maxOutputTokens": 400},
+            },
+            timeout=GEMINI_TIMEOUT,
+        )
+        r.raise_for_status()
+        data = r.json()
+        candidates = data.get("candidates", [])
+        if not candidates:
+            reason = data.get("promptFeedback", {}).get("blockReason")
+            return f"_AI returned no content{f' (blocked: {reason})' if reason else ''}._"
+        parts = candidates[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts).strip()
+        return text or "_AI returned an empty response._"
+    except requests.exceptions.RequestException as e:
+        return f"_AI insight unavailable: Gemini API error ({e.__class__.__name__})._"
+
+
+@st.cache_data(show_spinner="Generating AI insight...")
+def generate_text(prompt: str, backend: str, api_key: str | None = None, temperature: float = 0.3) -> str:
+    if backend == "ollama":
+        return _generate_ollama(prompt, temperature)
+    if backend == "gemini":
+        return _generate_gemini(prompt, api_key, temperature)
+    return "_AI Insights is not configured._"
 
 
 def build_chart_prompt(dataset_label: str, step_title: str, dimension: str, stats_text: str) -> str:
@@ -73,27 +144,35 @@ def _set_flag(flag_key: str):
     st.session_state[flag_key] = True
 
 
+def _backend_caption(backend: str) -> str:
+    if backend == "gemini":
+        return "Cloud-generated (Gemini free tier). Usually a few seconds."
+    return "Locally-generated (Ollama). First generation can take up to a minute on CPU."
+
+
 def render_ai_insight(dataset_label: str, step_title: str, dimension: str, stats_text: str):
-    if not st.session_state.get("ai_enabled", False):
+    backend = st.session_state.get("ai_backend")
+    if not backend:
         return
     prompt = build_chart_prompt(dataset_label, step_title, dimension, stats_text)
     flag_key = f"ai_show_{abs(hash(prompt))}"
     with st.expander("AI Insight", icon="🤖", expanded=False):
         if st.session_state.get(flag_key):
-            st.markdown(generate_text(prompt))
+            st.markdown(generate_text(prompt, backend, _gemini_api_key()))
         else:
-            st.caption("Locally-generated interpretation. First generation can take up to a minute on CPU.")
+            st.caption(_backend_caption(backend))
             st.button("Generate AI Insight", key=f"{flag_key}_btn", on_click=_set_flag, args=(flag_key,))
 
 
 def render_ai_summary(dataset_label: str, df, col_types: dict, overview_text: str):
-    if not st.session_state.get("ai_enabled", False):
+    backend = st.session_state.get("ai_backend")
+    if not backend:
         return
     prompt = build_overview_prompt(dataset_label, df, col_types, overview_text)
     flag_key = f"ai_show_{abs(hash(prompt))}"
     st.subheader("AI Dataset Summary", divider="gray")
     if st.session_state.get(flag_key):
-        st.markdown(generate_text(prompt))
+        st.markdown(generate_text(prompt, backend, _gemini_api_key()))
     else:
-        st.caption("Locally-generated summary of this dataset. First generation can take up to a minute on CPU.")
+        st.caption(_backend_caption(backend))
         st.button("Generate AI Summary", key=f"{flag_key}_btn", on_click=_set_flag, args=(flag_key,))

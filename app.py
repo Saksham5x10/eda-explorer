@@ -79,18 +79,27 @@ st.sidebar.caption(f"Active data: **{st.session_state.data_source_label}** "
 # ---- Sidebar: AI insights ----
 st.sidebar.markdown("---")
 st.sidebar.subheader("AI Insights")
-ollama_ready = ai.is_ollama_available()
-if ollama_ready:
-    st.session_state.ai_enabled = st.sidebar.checkbox(
-        "Enable AI Insights (local, via Ollama)", value=st.session_state.get("ai_enabled", True)
+detected_backend = ai.get_active_backend()
+if detected_backend:
+    backend_names = {"ollama": "local, via Ollama", "gemini": "cloud, via Gemini free tier"}
+    enabled = st.sidebar.checkbox(
+        f"Enable AI Insights ({backend_names[detected_backend]})",
+        value=st.session_state.get("ai_enabled", True),
     )
-    st.sidebar.caption(f"Model: `{ai.DEFAULT_MODEL}` running locally. No API key, no cloud calls.")
+    st.session_state.ai_enabled = enabled
+    st.session_state.ai_backend = detected_backend if enabled else None
+    if detected_backend == "ollama":
+        st.sidebar.caption(f"Model: `{ai.OLLAMA_MODEL}` running locally. No API key, no cloud calls.")
+    else:
+        st.sidebar.caption(f"Model: `{ai.GEMINI_MODEL}` via Google's free tier API.")
 else:
     st.session_state.ai_enabled = False
-    st.sidebar.checkbox("Enable AI Insights (local, via Ollama)", value=False, disabled=True)
+    st.session_state.ai_backend = None
+    st.sidebar.checkbox("Enable AI Insights", value=False, disabled=True)
     st.sidebar.caption(
-        f"Ollama not detected at {ai.OLLAMA_URL}. Install it and run "
-        f"`ollama pull {ai.DEFAULT_MODEL}`, then refresh this page."
+        f"No AI backend available. For local dev, install Ollama and run "
+        f"`ollama pull {ai.OLLAMA_MODEL}`. For deployment, add a free `GEMINI_API_KEY` "
+        f"to this app's Secrets (aistudio.google.com for a free key)."
     )
 
 # ---- Sidebar: step navigator ----

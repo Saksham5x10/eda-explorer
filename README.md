@@ -28,8 +28,9 @@ streamlit run app.py
 
 ## AI Insights setup (optional)
 
-AI-generated text uses [Ollama](https://ollama.com), a free local LLM runtime — no API
-key, no account, no per-token cost, no data leaving your machine.
+AI Insights has two backends, tried automatically in this order:
+
+**1. Local dev — Ollama** (free, no key, no account, no data leaves your machine):
 
 ```
 winget install Ollama.Ollama
@@ -37,9 +38,28 @@ ollama pull llama3.2:1b
 ```
 
 Ollama runs as a background service on `localhost:11434`. With it running and the model
-pulled, the sidebar's "Enable AI Insights" toggle turns on automatically. Generation is
-click-to-run (not automatic) since CPU-only inference can take up to a minute on the
-first request; after that, identical prompts are cached and reappear instantly.
+pulled, the sidebar's "Enable AI Insights" toggle turns on automatically using this.
+
+**2. Deployed app (e.g. Streamlit Community Cloud) — Gemini free tier**:
+
+Ollama can't run on Streamlit Cloud's servers, so a deployed app instead needs a free
+Gemini API key:
+
+1. Get a free key at https://aistudio.google.com/apikey (no credit card).
+2. In your Streamlit Cloud app, go to **Settings → Secrets** and add:
+   ```
+   GEMINI_API_KEY = "your-key-here"
+   ```
+3. Reboot the app. The sidebar will detect it automatically and show "cloud, via Gemini
+   free tier".
+
+For local testing of the Gemini path specifically, set the `GEMINI_API_KEY` environment
+variable instead (or create `.streamlit/secrets.toml` with the same line above — it's
+already gitignored so it won't be committed).
+
+In both cases, generation is click-to-run (not automatic) — a button per chart, plus one
+for the Dataset Overview page's AI summary. Identical prompts are cached, so re-viewing
+an already-generated insight is instant.
 
 ## Notes / known limitations
 
@@ -48,5 +68,6 @@ first request; after that, identical prompts are cached and reappear instantly.
 - Scatter, scatter-matrix, and bubble charts sample down to 5,000 rows for rendering
   on large datasets; underlying statistics are always computed on the full data.
 - The core interpretations are computed deterministically from pandas/numpy/scipy
-  statistics — no external API calls. AI Insights are a separate, optional add-on
-  powered by a local Ollama model.
+  statistics — no external API calls required for the app to be fully usable. AI
+  Insights are a separate, optional add-on (Ollama locally, Gemini free tier when
+  deployed) and the app works fully without either configured.
