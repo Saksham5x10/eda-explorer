@@ -88,7 +88,7 @@ def _generate_gemini(prompt: str, api_key: str, temperature: float) -> str:
             params={"key": api_key},
             json={
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": temperature, "maxOutputTokens": 400},
+                "generationConfig": {"temperature": temperature, "maxOutputTokens": 2048},
             },
             timeout=GEMINI_TIMEOUT,
         )
@@ -99,8 +99,12 @@ def _generate_gemini(prompt: str, api_key: str, temperature: float) -> str:
             reason = data.get("promptFeedback", {}).get("blockReason")
             return f"_AI returned no content{f' (blocked: {reason})' if reason else ''}._"
         parts = candidates[0].get("content", {}).get("parts", [])
-        text = "".join(p.get("text", "") for p in parts).strip()
-        return text or "_AI returned an empty response._"
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        if not text:
+            return "_AI returned an empty response._"
+        if candidates[0].get("finishReason") == "MAX_TOKENS":
+            text += "\n\n_(response was cut off by the token limit)_"
+        return text
     except requests.exceptions.RequestException as e:
         return f"_AI insight unavailable: Gemini API error ({e.__class__.__name__})._"
 
